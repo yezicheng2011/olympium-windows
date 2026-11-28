@@ -17,3 +17,42 @@
 ## 使用方法
 
 本目录已包含源码，请按同级目录的 `BUILD.txt` 执行打包或部署。
+
+## 已知安全风险与残余限制
+
+```text
+====================================================================
+Olympium for Windows — 已知安全风险与残余限制 (KNOWN_VULNERABILITIES.txt)
+====================================================================
+
+一、已在本次审计中直接修复的代码漏洞
+--------------------------------------------------------------------
+1. [已修复] WSL2 Bash 与 Android ADB 命令注入 (CWE-78):
+   - windows/CrossPlatformEngine.vb 与 windows/InteropHub.vb 将双引号拼接
+     改为严格 PosixSingleQuote + ProcessStartInfo.ArgumentList，彻底阻断含
+     $(...) / 反引号的恶意文件名或剪贴板文本触发命令注入。
+2. [已修复] Zip-Slip 路径穿越与 Zip-Bomb (CWE-22 / CWE-409):
+   - windows/CrossPlatformEngine.vb 新增 SafeExtractZip（规范路径校验 +
+     256 MB 解压上限 + 8192 文件上限），并为 WSL2 侧 .rpm 解包加入
+     --no-absolute-filenames 及剥离 SUID/SGID 位。
+3. [已修复] 共享文件名注入:
+   - ShareFileToEcosystems 对文件名进行白名单清洗并通过 ArgumentList 调用 adb。
+
+二、无法单靠本项目代码根除的已知风险
+--------------------------------------------------------------------
+1. [高] Windows 原生 .exe/.msi 无额外沙箱 + 未强制 Authenticode 代码签名校验
+   - 风险：双击启动的 Windows .exe/.msi 直接以当前用户权限运行；如果未购买
+     商业 EV 代码签名证书，SmartScreen 也会提示未知发布者。
+   - 缓解建议：仅运行可信软件，保持 Windows Defender 实时防护开启。
+
+2. [中] WSL2 与宿主 Windows 文件系统互通 (/mnt/c)
+   - 风险：在 WSL2 内运行的跨架构 Linux 或 Darling 程序默认可通过 /mnt/c 读写
+     当前用户的 Windows 文档目录。
+   - 缓解建议：对高风险跨平台软件在 /etc/wsl.conf 中关闭 automount 或使用
+     Windows Sandbox 隔离运行。
+
+3. [中] 剪贴板跨边界同步与 ADB/WSA 暴露风险
+   - 风险：Win32 剪贴板同步到 Android/WSL2 时可能带出敏感凭据；WSA/ADB 调试
+     端口 (58526/5555) 如绑定到非回环网卡存在未授权访问风险。
+   - 缓解建议：仅绑定 127.0.0.1，复制密码时关闭剪贴板同步。
+```
