@@ -1,0 +1,61 @@
+====================================================================
+Olympium for Windows — 编译与打包命令指南 (BUILD.txt)
+====================================================================
+
+技术栈：VB.NET (.NET 8) + 原生 Win32 / 注册表双击关联 + 龙图标 (assets/olympium.ico)
+支持架构：win-x64 (x86_64)、win-x86 (32位)、win-arm64 (ARM64)
+支持功能：
+  - 内嵌最新金色东方龙图标 (assets/olympium.ico)
+  - 一键注册资源管理器双击关联 (OlympiumWindows.exe register，无需管理员权限)
+  - 双击原生安装并运行：
+      * Windows .exe / .msi（原生 Win32 / WoW64 / ARM64 Prism）
+      * Linux ELF / .deb / .rpm（WSL2 + qemu-user-static 跨架构 x86/x86_64/arm32/arm64 + WSLg 窗口）
+      * Android .apk（WSA 或精简 ADB + scrcpy 投屏窗口）
+      * OpenHarmony .hap（精简 HDC 或本地解析，不含完整镜像）
+      * macOS .dmg / .pkg / .app（WSL2 Darling GUI + Intel/Universal2/M 系列桥接 + WSLg）
+
+--------------------------------------------------------------------
+1. 在 Windows 上编译与打包 (PowerShell)
+--------------------------------------------------------------------
+# 安装 .NET 8 SDK:
+winget install Microsoft.DotNet.SDK.8
+
+# 在仓库根目录执行（源码位于仓库根，无需进入 windows/ 子目录）
+
+# 快速本地编译
+dotnet build OlympiumWindows.vbproj -c Release
+
+# 一键打包全架构自包含单文件 .exe + 便携 .zip（win-x64 / win-x86 / win-arm64）
+powershell -ExecutionPolicy Bypass -File .\package-windows.ps1 -Target all
+
+# 或仅打包单架构：
+# powershell -ExecutionPolicy Bypass -File .\package-windows.ps1 -Target win-x64
+# powershell -ExecutionPolicy Bypass -File .\package-windows.ps1 -Target win-x86
+# powershell -ExecutionPolicy Bypass -File .\package-windows.ps1 -Target win-arm64
+
+--------------------------------------------------------------------
+2. 在 Linux / macOS 上交叉打包 Windows 全架构包
+--------------------------------------------------------------------
+# 在仓库根目录执行
+chmod +x package-windows.sh
+
+# 一键输出 win-x64、win-x86、win-arm64 三个自包含单文件 .exe 与 .zip
+./package-windows.sh all
+
+输出产物（位于 dist/）：
+  dist/Olympium-Windows-1.0.0-win-x64.zip   (含单文件 OlympiumWindows.exe)
+  dist/Olympium-Windows-1.0.0-win-x86.zip   (含单文件 OlympiumWindows.exe)
+  dist/Olympium-Windows-1.0.0-win-arm64.zip (含单文件 OlympiumWindows.exe)
+
+--------------------------------------------------------------------
+3. 在目标 Windows 电脑上启用双击即装即用
+--------------------------------------------------------------------
+# 1) 注册双击文件关联 (.deb / .rpm / .apk / .hap / .dmg / .pkg / .elf / 右键 .exe)
+.\OlympiumWindows.exe register
+
+# 2) （首次启用 Linux 跨架构与 macOS Darling 支持时执行一次）
+wsl --install
+wsl -- sudo apt-get update && sudo apt-get install -y qemu-user-static binfmt-support dpkg-dev rpm2cpio cpio
+
+# 3) （首次启用 Android / OpenHarmony 精简支持时）
+winget install Google.PlatformTools Genymobile.scrcpy
