@@ -26,7 +26,9 @@ build_rid() {
     -o "$stage"
 
   cp "$SCRIPT_DIR/LICENSE" "$SCRIPT_DIR/NOTICE" "$SCRIPT_DIR/THIRD_PARTY_NOTICES.md" "$stage/"
-  (cd "$OUT_DIR" && zip -qr "Olympium-Windows-${VERSION}-${rid}.zip" "Olympium-Windows-${VERSION}-${rid}")
+  local archive="Olympium-Windows-${VERSION}-${rid}.zip"
+  rm -f "$OUT_DIR/$archive"
+  (cd "$OUT_DIR" && zip -qr "$archive" "Olympium-Windows-${VERSION}-${rid}")
 }
 
 TARGET="${1:-all}"

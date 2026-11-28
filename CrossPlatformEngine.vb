@@ -351,9 +351,9 @@ Namespace OlympiumWindows
                     If info.Kind = WinPackageKind.LinuxElf Then
                         cmd = "chmod +x " & wslPath & " && " & If(info.NeedsCrossArch, qemu & " ", "") & wslPath
                     ElseIf info.Kind = WinPackageKind.DebianDeb Then
-                        cmd = "mkdir -p ~/.local/share/olympium/deb && dpkg-deb -x " & wslPath & " ~/.local/share/olympium/deb && chmod -R u-s,g-s ~/.local/share/olympium/deb"
+                        cmd = BuildExtractAndLaunch("deb", info, wslPath)
                     Else
-                        cmd = "mkdir -p ~/.local/share/olympium/rpm && cd ~/.local/share/olympium/rpm && rpm2cpio " & wslPath & " | cpio -idm --no-absolute-filenames --quiet && chmod -R u-s,g-s ~/.local/share/olympium/rpm"
+                        cmd = BuildExtractAndLaunch("rpm", info, wslPath)
                     End If
                     Return RunViaWsl(cmd, statusMsg)
 
@@ -397,6 +397,58 @@ Namespace OlympiumWindows
                     statusMsg = "Unsupported format: " & targetPath
                     Return 2
             End Select
+        End Function
+
+        Private Function SanitizeStageName(path As String) As String
+            Dim raw = If(path, "")
+            Dim slash = Math.Max(raw.LastIndexOf("/"c), raw.LastIndexOf("\"c))
+            If slash >= 0 AndAlso slash < raw.Length - 1 Then raw = raw.Substring(slash + 1)
+            Dim dot = raw.LastIndexOf("."c)
+            If dot > 0 Then raw = raw.Substring(0, dot)
+            If String.IsNullOrEmpty(raw) Then Return "package"
+            Dim sb As New StringBuilder(raw.Length)
+            For Each ch In raw
+                If Char.IsLetterOrDigit(ch) OrElse ch = "."c OrElse ch = "-"c OrElse ch = "_"c Then
+                    sb.Append(ch)
+                Else
+                    sb.Append("_"c)
+                End If
+            Next
+            Dim name = sb.ToString().Trim("."c, "-"c, "_"c)
+            If String.IsNullOrEmpty(name) Then name = "package"
+            If name.Length > 80 Then name = name.Substring(0, 80)
+            Return name
+        End Function
+
+        ' Extract a .deb/.rpm without running maintainer scripts, strip SUID/SGID,
+        ' then launch the matching usr/bin executable (qemu-user-static when cross-arch).
+        Private Function BuildExtractAndLaunch(kind As String, info As WinInspection, wslPath As String) As String
+            Dim stageName = SanitizeStageName(info.FilePath)
+            Dim folder = If(kind = "rpm", "rpm", "deb")
+            Dim stage = """$HOME/.local/share/olympium/" & folder & "/" & stageName & """"
+            Dim extract As String
+            If kind = "rpm" Then
+                extract = "cd ""$stage"" && rpm2cpio " & wslPath & " | cpio -idm --no-absolute-filenames --quiet"
+            Else
+                extract = "dpkg-deb -x " & wslPath & " ""$stage"""
+            End If
+            Dim qemu = If(info.NeedsCrossArch, QemuNameForArch(info.Architecture) & " ", "")
+            Dim prefer = PosixSingleQuote(stageName)
+            Return "stage=" & stage &
+                " && rm -rf ""$stage"" && mkdir -p ""$stage""" &
+                " && " & extract &
+                " && chmod -R u-s,g-s ""$stage""" &
+                " && preferred="""" && first=""""" &
+                " && for dir in ""$stage/usr/bin"" ""$stage/usr/local/bin"" ""$stage/usr/games"" ""$stage/bin""; do" &
+                " if [ -d ""$dir"" ]; then for f in ""$dir""/*; do" &
+                " if [ -f ""$f"" ] && [ -x ""$f"" ]; then" &
+                " if [ -z ""$first"" ]; then first=""$f""; fi;" &
+                " base=$(basename ""$f"");" &
+                " if [ ""$base"" = " & prefer & " ]; then preferred=""$f""; break 2; fi;" &
+                " fi; done; fi; done" &
+                " && bin=""${preferred:-$first}""" &
+                " && if [ -n ""$bin"" ]; then exec " & qemu & """$bin"";" &
+                " else echo ""Olympium extracted the package but found no executable to launch."" >&2; exit 3; fi"
         End Function
 
         Private Function RunViaWsl(bashCmd As String, ByRef statusMsg As String) As Integer

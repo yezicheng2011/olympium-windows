@@ -39,7 +39,24 @@ Namespace OlympiumWindows
         Private Function GlobalUnlock(hMem As IntPtr) As Boolean
         End Function
 
+        <DllImport("kernel32.dll", SetLastError:=True)>
+        Private Function GlobalAlloc(uFlags As UInteger, dwBytes As UIntPtr) As IntPtr
+        End Function
+
+        <DllImport("kernel32.dll", SetLastError:=True)>
+        Private Function GlobalFree(hMem As IntPtr) As IntPtr
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Private Function EmptyClipboard() As Boolean
+        End Function
+
+        <DllImport("user32.dll", SetLastError:=True)>
+        Private Function SetClipboardData(uFormat As UInteger, hMem As IntPtr) As IntPtr
+        End Function
+
         Private Const CF_UNICODETEXT As UInteger = 13UI
+        Private Const GMEM_MOVEABLE As UInteger = &H2UI
 
         Public ReadOnly Property SettingsPath As String
             Get
@@ -106,50 +123,107 @@ Namespace OlympiumWindows
         End Function
 
         Public Function ReadWindowsClipboard() As String
-            If RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then
-                Try
-                    If OpenClipboard(IntPtr.Zero) Then
-                        Try
-                            Dim h = GetClipboardData(CF_UNICODETEXT)
-                            If h <> IntPtr.Zero Then
-                                Dim ptr = GlobalLock(h)
-                                If ptr <> IntPtr.Zero Then
-                                    Try
-                                        Return If(Marshal.PtrToStringUni(ptr), "")
-                                    Finally
-                                        GlobalUnlock(h)
-                                    End Try
-                                End If
-                            End If
-                        Finally
-                            CloseClipboard()
-                        End Try
-                    End If
-                Catch
-                End Try
-            End If
+            Dim native = ReadWindowsClipboardText()
+            If native <> "" Then Return native
             Dim clipFile = Path.Combine(SharedDir, ".olympium-clipboard.txt")
             Return If(File.Exists(clipFile), File.ReadAllText(clipFile), "")
         End Function
 
+        Private Function ReadWindowsClipboardText() As String
+            If Not RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then Return ""
+            Try
+                If OpenClipboard(IntPtr.Zero) Then
+                    Try
+                        Dim h = GetClipboardData(CF_UNICODETEXT)
+                        If h <> IntPtr.Zero Then
+                            Dim ptr = GlobalLock(h)
+                            If ptr <> IntPtr.Zero Then
+                                Try
+                                    Return If(Marshal.PtrToStringUni(ptr), "")
+                                Finally
+                                    GlobalUnlock(h)
+                                End Try
+                            End If
+                        End If
+                    Finally
+                        CloseClipboard()
+                    End Try
+                End If
+            Catch
+            End Try
+            Return ""
+        End Function
+
+        Private Function WriteWindowsClipboard(text As String) As Boolean
+            If Not RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then Return False
+            If text Is Nothing Then text = ""
+            If Not OpenClipboard(IntPtr.Zero) Then Return False
+            Dim allocated As IntPtr = IntPtr.Zero
+            Dim handedOff As Boolean = False
+            Try
+                If Not EmptyClipboard() Then Return False
+                Dim payload = System.Text.Encoding.Unicode.GetBytes(text & ChrW(0))
+                allocated = GlobalAlloc(GMEM_MOVEABLE, New UIntPtr(CUInt(payload.Length)))
+                If allocated = IntPtr.Zero Then Return False
+                Dim ptr = GlobalLock(allocated)
+                If ptr = IntPtr.Zero Then Return False
+                Try
+                    Marshal.Copy(payload, 0, ptr, payload.Length)
+                Finally
+                    GlobalUnlock(allocated)
+                End Try
+                If SetClipboardData(CF_UNICODETEXT, allocated) = IntPtr.Zero Then Return False
+                handedOff = True
+                Return True
+            Finally
+                If allocated <> IntPtr.Zero AndAlso Not handedOff Then GlobalFree(allocated)
+                CloseClipboard()
+            End Try
+        End Function
+
         Public Function SyncClipboard(Optional overrideText As String = Nothing) As String
             Directory.CreateDirectory(SharedDir)
-            Dim text = If(overrideText IsNot Nothing, overrideText, ReadWindowsClipboard()).Replace(ChrW(0), "")
-            If text.Length > 65536 Then text = text.Substring(0, 65536)
-            File.WriteAllText(Path.Combine(SharedDir, ".olympium-clipboard.txt"), text)
+            Dim clipPath = Path.Combine(SharedDir, ".olympium-clipboard.txt")
+            Dim previous = ""
+            If File.Exists(clipPath) Then previous = File.ReadAllText(clipPath).Replace(ChrW(0), "")
 
-            Dim targets As New List(Of String) From {"windows-native", "shared-folder"}
-            Dim adb = CrossPlatformEngine.FindTool("adb")
-            If adb <> "" AndAlso text <> "" Then
-                Dim devs = CaptureOutput(adb, "devices")
-                If devs.Contains(vbTab & "device") Then
-                    CrossPlatformEngine.RunExternalArgs(adb, {"shell", "cmd", "clipboard", "set", "text", CrossPlatformEngine.PosixSingleQuote(text)}, True)
-                    targets.Add("android-adb-scrcpy")
-                End If
+            Dim windowsText = ReadWindowsClipboardText().Replace(ChrW(0), "")
+            Dim androidText = ReadAndroidClipboard()
+            Dim wslText = ReadWslClipboard()
+
+            Dim chosen As String
+            Dim origin As String
+            If overrideText IsNot Nothing Then
+                chosen = overrideText.Replace(ChrW(0), "")
+                origin = "argument"
+            ElseIf windowsText <> previous AndAlso windowsText <> "" Then
+                chosen = windowsText
+                origin = "windows"
+            ElseIf androidText IsNot Nothing AndAlso androidText <> previous AndAlso androidText <> "" Then
+                chosen = androidText
+                origin = "android"
+            ElseIf wslText IsNot Nothing AndAlso wslText <> previous AndAlso wslText <> "" Then
+                chosen = wslText
+                origin = "wsl2"
+            Else
+                chosen = If(windowsText <> "", windowsText, previous)
+                origin = "unchanged"
             End If
-            Dim wsl = CrossPlatformEngine.FindTool("wsl")
-            If wsl <> "" Then targets.Add("wsl2-linux-darling")
-            Return "Bidirectional clipboard synced (" & text.Length & " chars) -> " & String.Join(", ", targets)
+            If chosen.Length > 65536 Then chosen = chosen.Substring(0, 65536)
+
+            File.WriteAllText(clipPath, chosen)
+            Dim targets As New List(Of String) From {"shared-folder"}
+
+            If RuntimeInformation.IsOSPlatform(OSPlatform.Windows) Then
+                If windowsText = chosen OrElse WriteWindowsClipboard(chosen) Then targets.Add("windows-clipboard")
+            End If
+            If (androidText IsNot Nothing AndAlso androidText = chosen) OrElse PushAndroidClipboard(chosen) Then
+                targets.Add("android-adb")
+            End If
+            If (wslText IsNot Nothing AndAlso wslText = chosen) OrElse PushWslClipboard(chosen) Then
+                targets.Add("wsl2")
+            End If
+            Return "Clipboard synced from " & origin & " (" & chosen.Length & " chars) -> " & String.Join(", ", targets)
         End Function
 
         Public Function SyncAndroidWidgetsToWindows() As String
@@ -199,7 +273,7 @@ Namespace OlympiumWindows
             If String.IsNullOrEmpty(name) Then name = "shared.bin"
 
             Dim dst = Path.Combine(SharedDir, name)
-            File.Copy(filePath, dst, True)
+            If Not SameFile(filePath, dst) Then File.Copy(filePath, dst, True)
             Dim targets As New List(Of String) From {"Windows:" & dst}
             Dim adb = CrossPlatformEngine.FindTool("adb")
             If adb <> "" AndAlso CaptureOutput(adb, "devices").Contains(vbTab & "device") Then
@@ -221,21 +295,123 @@ Namespace OlympiumWindows
             Return If(rc = 0, "Installed open-source microG GmsCore (Apache-2.0) to Android/WSA.", "microG staged locally; connect Android/WSA target.")
         End Function
 
+        Private Function SameFile(a As String, b As String) As Boolean
+            Try
+                Return String.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase)
+            Catch
+                Return False
+            End Try
+        End Function
+
+        Private Function ReadAndroidClipboard() As String
+            Dim adb = CrossPlatformEngine.FindTool("adb")
+            If adb = "" Then Return Nothing
+            Dim devs As String = ""
+            If Not TryCaptureOutput(adb, {"devices"}, devs) Then Return Nothing
+            If Not devs.Contains(vbTab & "device") Then Return Nothing
+            Dim text As String = ""
+            If Not TryCaptureOutput(adb, {"shell", "cmd", "clipboard", "get"}, text) Then Return Nothing
+            Return text.Replace(ChrW(0), "").Trim(ChrW(10), ChrW(13), " "c)
+        End Function
+
+        Private Function PushAndroidClipboard(text As String) As Boolean
+            If String.IsNullOrEmpty(text) Then Return False
+            Dim adb = CrossPlatformEngine.FindTool("adb")
+            If adb = "" Then Return False
+            Dim devs As String = ""
+            If Not TryCaptureOutput(adb, {"devices"}, devs) Then Return False
+            If Not devs.Contains(vbTab & "device") Then Return False
+            Return CrossPlatformEngine.RunExternalArgs(adb, {"shell", "cmd", "clipboard", "set", "text", CrossPlatformEngine.PosixSingleQuote(text)}, True) = 0
+        End Function
+
+        Private Function ReadWslClipboard() As String
+            Dim wsl = CrossPlatformEngine.FindTool("wsl")
+            If wsl = "" Then Return Nothing
+            Dim script = "if command -v wl-paste >/dev/null 2>&1; then wl-paste -n 2>/dev/null; exit 0; fi; " &
+                         "if command -v xclip >/dev/null 2>&1; then xclip -selection clipboard -o 2>/dev/null; exit 0; fi; " &
+                         "if command -v xsel >/dev/null 2>&1; then xsel --clipboard --output 2>/dev/null; exit 0; fi; exit 2"
+            Dim text As String = ""
+            If Not TryCaptureOutput(wsl, {"--", "bash", "-lc", script}, text) Then Return Nothing
+            Return text.Replace(ChrW(0), "").Trim(ChrW(10), ChrW(13))
+        End Function
+
+        Private Function PushWslClipboard(text As String) As Boolean
+            Dim wsl = CrossPlatformEngine.FindTool("wsl")
+            If wsl = "" OrElse text Is Nothing Then Return False
+            Dim q = CrossPlatformEngine.PosixSingleQuote(text)
+            Dim script = "copied=0; " &
+                         "if command -v wl-copy >/dev/null 2>&1; then printf %s " & q & " | wl-copy >/dev/null 2>&1 && copied=1; " &
+                         "elif command -v xclip >/dev/null 2>&1; then printf %s " & q & " | xclip -selection clipboard >/dev/null 2>&1 && copied=1; " &
+                         "elif command -v xsel >/dev/null 2>&1; then printf %s " & q & " | xsel --clipboard --input >/dev/null 2>&1 && copied=1; fi; " &
+                         "test ""$copied"" = 1"
+            Return CrossPlatformEngine.RunExternalArgs(wsl, {"--", "bash", "-lc", script}, True) = 0
+        End Function
+
         Private Function CaptureOutput(exe As String, args As String) As String
+            Dim output As String = ""
+            If TryCaptureOutput(exe, args, output) Then Return output
+            Return ""
+        End Function
+
+        Private Function TryCaptureOutput(exe As String, args As String, ByRef output As String) As Boolean
+            output = ""
             Try
                 Dim psi As New ProcessStartInfo(exe, args) With {
                     .UseShellExecute = False,
-                    .RedirectStandardOutput = True
+                    .RedirectStandardOutput = True,
+                    .RedirectStandardError = True
                 }
-                Using p = Process.Start(psi)
-                    If p Is Nothing Then Return ""
-                    Dim outStr = p.StandardOutput.ReadToEnd()
-                    p.WaitForExit(4000)
-                    Return outStr
-                End Using
+                Return FinishCapture(psi, output)
             Catch
-                Return ""
+                Return False
             End Try
+        End Function
+
+        Private Function TryCaptureOutput(exe As String, args As IEnumerable(Of String), ByRef output As String) As Boolean
+            output = ""
+            Try
+                Dim psi As New ProcessStartInfo(exe) With {
+                    .UseShellExecute = False,
+                    .RedirectStandardOutput = True,
+                    .RedirectStandardError = True
+                }
+                For Each a In args
+                    psi.ArgumentList.Add(a)
+                Next
+                Return FinishCapture(psi, output)
+            Catch
+                Return False
+            End Try
+        End Function
+
+        Private Function FinishCapture(psi As ProcessStartInfo, ByRef output As String) As Boolean
+            Using p = Process.Start(psi)
+                If p Is Nothing Then Return False
+                Dim stdout = p.StandardOutput.ReadToEndAsync()
+                Dim stderr = p.StandardError.ReadToEndAsync()
+                Const timeoutMs As Integer = 4000
+                Dim exited = p.WaitForExit(timeoutMs)
+                If exited Then
+                    p.WaitForExit()
+                Else
+                    Try
+                        p.Kill(True)
+                    Catch
+                        Try
+                            p.Kill()
+                        Catch
+                        End Try
+                    End Try
+                    Try
+                        p.WaitForExit(1000)
+                    Catch
+                    End Try
+                End If
+                Dim gotOut = stdout.Wait(1000)
+                stderr.Wait(1000)
+                If gotOut Then output = stdout.Result
+                Return exited AndAlso p.HasExited AndAlso p.ExitCode = 0
+            End Using
         End Function
 
     End Module
