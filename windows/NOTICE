@@ -1,10 +1,10 @@
 Olympium for Windows (win-x64 / win-x86 / win-arm64)
 Copyright 2026 Olympium Contributors
 
-First-party VB.NET source code and packaging scripts in this repository are
-licensed under the Apache License, Version 2.0 (see LICENSE).
+First-party VB.NET source code and packaging scripts under windows/ are
+licensed under the Apache License, Version 2.0 (see windows/LICENSE).
 
 Self-contained distributions include the .NET 8 Runtime (MIT), and external
 host subsystems or CLI tools invoked by Olympium (WSL2/Linux/QEMU/Darling,
 ADB, scrcpy, OpenHarmony HDC) remain under their own original licenses.
-See THIRD_PARTY_NOTICES.md.
+See windows/THIRD_PARTY_NOTICES.md.

@@ -20,7 +20,7 @@ Olympium for Windows — 编译与打包命令指南 (BUILD.txt)
 # 安装 .NET 8 SDK:
 winget install Microsoft.DotNet.SDK.8
 
-# 在仓库根目录执行（源码位于仓库根，无需进入 windows/ 子目录）
+cd windows
 
 # 快速本地编译
 dotnet build OlympiumWindows.vbproj -c Release
@@ -36,13 +36,13 @@ powershell -ExecutionPolicy Bypass -File .\package-windows.ps1 -Target all
 --------------------------------------------------------------------
 2. 在 Linux / macOS 上交叉打包 Windows 全架构包
 --------------------------------------------------------------------
-# 在仓库根目录执行
+cd windows
 chmod +x package-windows.sh
 
 # 一键输出 win-x64、win-x86、win-arm64 三个自包含单文件 .exe 与 .zip
 ./package-windows.sh all
 
-输出产物（位于 dist/）：
+输出产物（位于 windows/dist/）：
   dist/Olympium-Windows-1.0.0-win-x64.zip   (含单文件 OlympiumWindows.exe)
   dist/Olympium-Windows-1.0.0-win-x86.zip   (含单文件 OlympiumWindows.exe)
   dist/Olympium-Windows-1.0.0-win-arm64.zip (含单文件 OlympiumWindows.exe)
